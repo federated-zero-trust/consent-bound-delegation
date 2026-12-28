@@ -147,6 +147,7 @@
         const th = document.createElement('td');
         th.textContent = h;
         th.style.fontWeight = '600';
+        th.style.whiteSpace = 'nowrap';
         header.append(th);
       }
       table.append(header);
@@ -159,6 +160,7 @@
           td.style.width = 'auto';
           td.style.wordBreak = 'normal';
           if (v === entry.op.resource) { td.style.whiteSpace = 'nowrap'; }
+          if (v === uses) { td.style.minWidth = '8.5rem'; }
           td.style.fontWeight = 'normal';
           td.textContent = v;
           tr.append(td);

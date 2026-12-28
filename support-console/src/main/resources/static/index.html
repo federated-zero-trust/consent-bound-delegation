@@ -86,6 +86,7 @@
     const $ = id => document.getElementById(id);
     let timer = null;
     let current = null; // { authReqId, interval, approved, base }
+    let approvalUrl = 'http://localhost:8082'; // where customers approve; the server tells us
     const bases = { bound: '/api/bound', stock: '/api/delegations' };
 
     function opFor(customer, kind, email) {
@@ -116,6 +117,7 @@
       $('signedOut').hidden = s.loggedIn;
       $('signedIn').hidden = !s.loggedIn;
       $('requestCard').hidden = !s.loggedIn;
+      if (s.approvalUrl) { approvalUrl = s.approvalUrl; }
       if (s.loggedIn) {
         $('agentName').textContent = s.agent;
         $('agentClaims').textContent = pretty(s.agentTokenClaims);
@@ -230,8 +232,8 @@
       $('status').textContent = 'pending';
       current = { authReqId: body.authReqId, interval: body.interval, approved: ops, base };
       $('approveHint').textContent = bound
-        ? 'The customer approves on their own device, signed in as themselves, at http://localhost:8082/passkey.html'
-        : 'The customer approves at http://localhost:8082/';
+        ? 'The customer approves on their own device, signed in as themselves, at ' + approvalUrl + '/passkey.html'
+        : 'The customer approves at ' + approvalUrl + '/';
       $('firstTokenTitle').textContent = bound
         ? 'Approval token from the reference server (sub = customer, may_act = agent, ch = consent context hash)'
         : 'Customer token from Keycloak CIBA (carries may_act)';

@@ -178,7 +178,9 @@ class DelegationFilter extends OncePerRequestFilter {
         try {
             claims = keycloakTokens.verify(jwt);
         } catch (Exception e) {
-            deny(response, 401, request, mode, null, null, "invalid token: " + e.getMessage());
+            // The library's message stays in the log. The caller only learns that the token is not valid.
+            AUDIT.debug("keycloak token rejected: {}", e.getMessage());
+            deny(response, 401, request, mode, null, null, "invalid token");
             return;
         }
         String customer = firstNonBlank(string(claims, "preferred_username"), claims.getSubject());

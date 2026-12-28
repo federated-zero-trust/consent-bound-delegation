@@ -31,14 +31,17 @@ class AgentAuthController {
     private final CibaClient keycloak;
     private final String redirectUri;
     private final List<String> customers;
+    private final String approvalUrl;
 
     AgentAuthController(
             CibaClient keycloak,
             @Value("${console.base-url:http://localhost:8081}") String baseUrl,
-            @Value("${demo.customers:alice,bob}") List<String> customers) {
+            @Value("${demo.customers:alice,bob}") List<String> customers,
+            @Value("${approval.base-url:http://localhost:8082}") String approvalUrl) {
         this.keycloak = keycloak;
         this.redirectUri = baseUrl + "/callback";
         this.customers = customers;
+        this.approvalUrl = approvalUrl;
     }
 
     @GetMapping("/login")
@@ -96,6 +99,7 @@ class AgentAuthController {
         view.put("agent", agent);
         view.put("agentTokenClaims", JwtPayload.decode(AgentSession.token(session)));
         view.put("customers", customers);
+        view.put("approvalUrl", approvalUrl);
         return view;
     }
 
