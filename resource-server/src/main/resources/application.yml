@@ -1,0 +1,16 @@
+spring:
+  application:
+    name: resource-server
+server:
+  port: 8083
+keycloak:
+  issuer: http://localhost:8080/realms/delegation-demo
+  # Keycloak's public keys. The resource server never calls Keycloak per request.
+  jwks-uri: http://localhost:8080/realms/delegation-demo/protocol/openid-connect/certs
+as:
+  # The reference authorization server. Tokens from it are bound to one approved operation.
+  issuer: http://localhost:8084
+  jwks-uri: http://localhost:8084/jwks.json
+  # Approvals the customer has ended. Checked on every call, cached for about two seconds.
+  revocations-uri: http://localhost:8084/revocations
+  audience: resource-server

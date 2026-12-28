@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Support console | Consent-Bound Delegation</title>
+  <link rel="stylesheet" href="/theme.css">
+</head>
+<body>
+  <header class="site"><div class="bar"><span class="brand">Consent-Bound Delegation</span><span class="role">Support console</span></div></header>
+  <main>
+  <h1>Act for a customer, with their approval</h1>
+  <p class="lead">An agent acts for a customer only after the customer approves the exact operations on their own device.</p>
+
+  <div class="card" id="agentCard">
+    <p class="step">1. Agent sign-in</p>
+    <div id="signedOut">
+      <p>Nobody is signed in.</p>
+      <p id="loginError" class="deny"></p>
+      <a href="/login"><button>Sign in as agent</button></a>
+    </div>
+    <div id="signedIn" hidden>
+      <p>Signed in as <strong id="agentName"></strong></p>
+      <details><summary>Agent access token claims</summary><pre id="agentClaims"></pre></details>
+      <button id="logout" class="secondary">Sign out of the console</button>
+    </div>
+  </div>
+
+  <div class="card" id="requestCard" hidden>
+    <p class="step">2. Pick the customer and the operations</p>
+    <label>Delegation server
+      <select id="mode">
+        <option value="bound">Reference server: passkey approval, token bound to the operation</option>
+        <option value="stock">Keycloak delegation (stock baseline)</option>
+      </select>
+    </label>
+    <label>Customer <select id="customer"></select></label>
+    <fieldset>
+      <legend>Operations the customer needs (one approval covers all of them)</legend>
+      <label class="check"><input type="checkbox" id="opRead" checked> Read profile (GET)</label>
+      <label class="check"><input type="checkbox" id="opEmail" checked> Change email (PATCH)</label>
+      <label id="emailRow">New email <input id="email" value="new.address@example.org"></label>
+      <label class="check"><input type="checkbox" id="opDelete"> Delete account (DELETE). The tenant policy refuses this one.</label>
+    </fieldset>
+    <p id="stockNote" class="muted" hidden>The Keycloak baseline can only carry one operation. The first one selected is used.</p>
+    <button id="go">Request customer approval</button>
+  </div>
+
+  <div class="card" id="result" hidden>
+    <p class="step">3. Customer approval</p>
+    <p id="approveHint" class="muted"></p>
+    <div>Read this code to the customer:</div>
+    <div class="code" id="code"></div>
+    <p>Status: <strong id="status" class="pill">starting...</strong></p>
+    <details><summary>Consent context</summary><pre id="ctx"></pre></details>
+  </div>
+
+  <div class="card" id="claims" hidden>
+    <p class="step">4. Tokens</p>
+    <h3>Delegated token <span class="muted">(sub = customer, act = agent)</span></h3>
+    <p id="delegationNote" class="muted"></p>
+    <table id="summary"><tbody></tbody></table>
+    <details><summary>Delegated token, all claims</summary><pre id="delegated"></pre></details>
+    <h3 id="firstTokenTitle">Customer token</h3>
+    <details><summary>Access token claims</summary><pre id="cibaClaims"></pre></details>
+    <p class="muted">Decoded for display only. Signatures are verified by the resource API, not here.</p>
+  </div>
+
+  <div class="card" id="actCard" hidden>
+    <p class="step">5. Agent calls the resource API with the delegated token</p>
+    <p class="muted">Pre-filled with the approved operation. Change it to see the resource API deny
+       what the policy does not allow, for example another customer or a delete.</p>
+    <label>Approved operation <select id="actChoose"></select></label>
+    <label>Method <select id="actMethod"><option>GET</option><option>PATCH</option><option>DELETE</option></select></label>
+    <label>Path <input id="actPath"></label>
+    <label id="actEmailRow">Email (PATCH only) <input id="actEmail"></label>
+    <button id="actGo">Call resource API</button>
+    <p id="actOutcome"></p>
+    <pre id="actBody" hidden></pre>
+  </div>
+
+  </main>
+  <footer class="site">Research prototype. Not for real accounts.</footer>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    let timer = null;
+    let current = null; // { authReqId, interval, approved, base }
+    const bases = { bound: '/api/bound', stock: '/api/delegations' };
+
+    function opFor(customer, kind, email) {
+      const path = '/api/customers/' + encodeURIComponent(customer);
+      if (kind === 'read') return { resource: path, action: 'GET', params: {} };
+      if (kind === 'delete') return { resource: path, action: 'DELETE', params: {} };
+      return { resource: path + '/email', action: 'PATCH', params: { email } };
+    }
+
+    function selectedOperations(customer) {
+      const ops = [];
+      if ($('opRead').checked) ops.push(opFor(customer, 'read'));
+      if ($('opEmail').checked) ops.push(opFor(customer, 'email', $('email').value));
+      if ($('opDelete').checked) ops.push(opFor(customer, 'delete'));
+      return ops;
+    }
+
+    function describe(op) {
+      const detail = op.params && Object.keys(op.params).length ? ' ' + JSON.stringify(op.params) : '';
+      return op.action + ' ' + op.resource + detail;
+    }
+
+    async function loadSession() {
+      const res = await fetch('/api/session');
+      const s = await res.json();
+      const err = new URLSearchParams(location.search).get('loginError');
+      $('loginError').textContent = err || '';
+      $('signedOut').hidden = s.loggedIn;
+      $('signedIn').hidden = !s.loggedIn;
+      $('requestCard').hidden = !s.loggedIn;
+      if (s.loggedIn) {
+        $('agentName').textContent = s.agent;
+        $('agentClaims').textContent = pretty(s.agentTokenClaims);
+        $('customer').replaceChildren(...s.customers.map(c => new Option(c, c)));
+      }
+    }
+
+    function pretty(json) {
+      try { return JSON.stringify(JSON.parse(json), null, 2); } catch (e) { return json || '(none)'; }
+    }
+
+    function addRow(label, value) {
+      const tr = document.createElement('tr');
+      const a = document.createElement('td');
+      const b = document.createElement('td');
+      a.textContent = label;
+      b.textContent = value;
+      tr.append(a, b);
+      $('summary').tBodies[0].append(tr);
+    }
+
+    function showClaims(body) {
+      $('claims').hidden = false;
+      $('cibaClaims').textContent = pretty(body.accessTokenClaims);
+      $('summary').tBodies[0].replaceChildren();
+      const d = body.delegation || {};
+      if (d.status === 'issued') {
+        const c = JSON.parse(d.claims);
+        $('delegationNote').textContent = '';
+        addRow('sub (customer)', c.preferred_username || c.sub);
+        addRow('sub (id)', c.sub);
+        addRow('act (agent)', c.act ? JSON.stringify(c.act) : '(missing)');
+        addRow('scope', c.scope || '');
+        addRow('exp', c.exp ? new Date(c.exp * 1000).toISOString() : '');
+        if (c.ops) {
+          for (const o of c.ops) {
+            const uses = o.max_uses === 0 ? 'as often as needed' : 'up to ' + o.max_uses + (o.max_uses === 1 ? ' time' : ' times');
+            addRow('approved', o.action + ' ' + o.resource + '  (' + uses + ')');
+          }
+        }
+        $('delegated').textContent = pretty(d.claims);
+        showActCard();
+      } else if (d.status === 'failed') {
+        $('delegationNote').textContent = d.error;
+        $('delegated').textContent = '(not issued)';
+      } else {
+        $('delegationNote').textContent = 'Delegation is off. Start the console with DELEGATION_ENABLED=true.';
+        $('delegated').textContent = '(not requested)';
+      }
+    }
+
+    function fillAct(op) {
+      $('actMethod').value = op.action;
+      $('actPath').value = op.resource;
+      $('actEmail').value = (op.params && op.params.email) || '';
+      syncActEmail();
+    }
+
+    function showActCard() {
+      $('actCard').hidden = false;
+      $('actChoose').replaceChildren(...current.approved.map((op, i) => new Option(describe(op), String(i))));
+      $('actOutcome').textContent = '';
+      $('actBody').hidden = true;
+      fillAct(current.approved[0]);
+    }
+
+    function syncActEmail() { $('actEmailRow').hidden = $('actMethod').value !== 'PATCH'; }
+    function syncOperation() {
+      $('emailRow').hidden = !$('opEmail').checked;
+      $('stockNote').hidden = $('mode').value !== 'stock';
+    }
+
+    async function poll() {
+      const res = await fetch(current.base + '/' + encodeURIComponent(current.authReqId));
+      const body = await res.json();
+      $('status').textContent = body.status || ('error: ' + (body.error || res.status));
+      if (body.status === 'approved') { showClaims(body); }
+      if (body.status === 'pending') {
+        timer = setTimeout(poll, Math.max(current.interval, 2) * 1000);
+      }
+    }
+
+    $('go').onclick = async () => {
+      clearTimeout(timer);
+      $('claims').hidden = true;
+      $('actCard').hidden = true;
+      const customer = $('customer').value;
+      let ops = selectedOperations(customer);
+      if (ops.length === 0) {
+        $('result').hidden = false;
+        $('code').textContent = '';
+        $('status').textContent = 'error: select at least one operation';
+        return;
+      }
+      const bound = $('mode').value === 'bound';
+      if (!bound) { ops = ops.slice(0, 1); }
+      const base = bases[$('mode').value];
+      const res = await fetch(base, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(bound ? { customer, operations: ops } : { customer, ...ops[0] })
+      });
+      const body = await res.json();
+      $('result').hidden = false;
+      if (!res.ok) {
+        $('code').textContent = '';
+        $('status').textContent = 'error: ' + (body.error || res.status);
+        return;
+      }
+      $('code').textContent = body.bindingMessage;
+      $('ctx').textContent = body.consentContext;
+      $('status').textContent = 'pending';
+      current = { authReqId: body.authReqId, interval: body.interval, approved: ops, base };
+      $('approveHint').textContent = bound
+        ? 'The customer approves on their own device, signed in as themselves, at http://localhost:8082/passkey.html'
+        : 'The customer approves at http://localhost:8082/';
+      $('firstTokenTitle').textContent = bound
+        ? 'Approval token from the reference server (sub = customer, may_act = agent, ch = consent context hash)'
+        : 'Customer token from Keycloak CIBA (carries may_act)';
+      poll();
+    };
+
+    $('actGo').onclick = async () => {
+      const method = $('actMethod').value;
+      const res = await fetch(current.base + '/' + encodeURIComponent(current.authReqId) + '/act', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          resource: $('actPath').value,
+          action: method,
+          params: method === 'PATCH' ? { email: $('actEmail').value } : {}
+        })
+      });
+      const out = await res.json();
+      const o = $('actOutcome');
+      if (out.httpStatus === undefined) {
+        o.className = 'deny';
+        o.textContent = 'error: ' + (out.error || res.status);
+        $('actBody').hidden = true;
+        return;
+      }
+      const allowed = out.httpStatus >= 200 && out.httpStatus < 300;
+      o.className = allowed ? 'allow' : 'deny';
+      o.textContent = (allowed ? 'ALLOWED' : 'DENIED') + ' (HTTP ' + out.httpStatus + ')';
+      $('actBody').hidden = false;
+      $('actBody').textContent = pretty(out.body);
+    };
+
+    $('logout').onclick = async () => {
+      await fetch('/api/logout', { method: 'POST' });
+      location.href = '/';
+    };
+    $('opEmail').onchange = syncOperation;
+    $('mode').onchange = syncOperation;
+    $('actChoose').onchange = () => fillAct(current.approved[Number($('actChoose').value)]);
+    $('actMethod').onchange = syncActEmail;
+
+    syncOperation();
+    loadSession();
+  </script>
+</body>
+</html>

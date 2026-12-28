@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Passkey approval | Consent-Bound Delegation</title>
+  <link rel="stylesheet" href="/theme.css">
+</head>
+<body>
+  <header class="site"><div class="bar"><span class="brand">Consent-Bound Delegation</span><span class="role">Customer device</span></div></header>
+  <main>
+  <h1>Your approvals</h1>
+  <p class="lead">This page stands for one customer's own phone or computer. Use a separate browser profile for each customer.
+     You sign in as yourself, and your passkey signs exactly what you see below. Demo only: sign-in is a Keycloak
+     password login, and a new passkey can be added to a signed-in account without a second factor.</p>
+
+  <div class="card" id="signedOut">
+    <p class="step">Sign in</p>
+    <p>Nobody is signed in on this device.</p>
+    <p id="loginError" class="bad"></p>
+    <a href="/customer/login"><button>Sign in as a customer</button></a>
+  </div>
+
+  <div id="signedIn" hidden>
+    <div class="card">
+      <p class="step">This device</p>
+      <p>Signed in as <strong id="who"></strong>
+         <button id="logout" class="secondary" style="margin-top:0;margin-left:0.8rem">Sign out</button></p>
+      <div id="needPasskey" hidden>
+        <p class="banner">You have no passkey yet. Register one on this device so you can approve requests.</p>
+        <button id="register">Register a passkey on this device</button>
+      </div>
+      <div id="hasPasskey" hidden>
+        <p><span class="ok">Passkey registered</span> <span id="passkeyCount" class="muted"></span></p>
+        <details>
+          <summary>Add another device</summary>
+          <p class="muted">Sign in as yourself on the other device first, then register its passkey there.
+             Use this only for a device that does not have one yet.</p>
+          <button id="registerMore" class="secondary">Register a passkey on this device</button>
+        </details>
+      </div>
+      <p id="registerMsg"></p>
+    </div>
+
+    <div class="card">
+      <p class="step">Waiting for your approval</p>
+      <p id="done" class="ok"></p>
+      <p id="empty" class="muted">Nothing is waiting.</p>
+      <div id="list"></div>
+    </div>
+
+    <div class="card">
+      <p class="step">Approvals in progress</p>
+      <p class="muted">An agent can act within these approvals until they end. You can end one at any time.</p>
+      <p id="noSessions" class="muted">None.</p>
+      <div id="sessions"></div>
+    </div>
+  </div>
+  </main>
+  <footer class="site">Research prototype. Not for real accounts.</footer>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    const RP_ID = 'localhost';
+    let customerName = null;
+
+    const b64u = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)))
+      .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const unb64u = s => {
+      const pad = '='.repeat((4 - s.length % 4) % 4);
+      const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/') + pad);
+      return Uint8Array.from(bin, c => c.charCodeAt(0));
+    };
+
+    // Offer registration only when the customer has no passkey yet. A second device stays possible, but tucked away.
+    async function loadStatus() {
+      try {
+        const res = await fetch('/passkey/status');
+        if (!res.ok) { return; }
+        const n = (await res.json()).registered;
+        $('needPasskey').hidden = n > 0;
+        $('hasPasskey').hidden = n === 0;
+        $('passkeyCount').textContent = n === 1 ? '(1 device)' : '(' + n + ' devices)';
+      } catch (e) { /* the server may be starting */ }
+    }
+
+    function showSignedIn(name) {
+      customerName = name;
+      $('signedOut').hidden = !!name;
+      $('signedIn').hidden = !name;
+      if (name) { $('who').textContent = name; loadStatus(); }
+    }
+
+    async function loadMe() {
+      const err = new URLSearchParams(location.search).get('loginError');
+      $('loginError').textContent = err || '';
+      const me = await (await fetch('/passkey/me')).json();
+      showSignedIn(me.loggedIn ? me.customer : null);
+      lastPending = null;
+      lastSessions = null;
+    }
+
+    $('logout').onclick = async () => {
+      await fetch('/passkey/logout', { method: 'POST' });
+      location.href = '/passkey.html';
+    };
+
+    async function registerPasskey() {
+      const msg = $('registerMsg');
+      try {
+        const chRes = await fetch('/passkey/enroll/challenge');
+        if (!chRes.ok) { throw new Error('sign in again (' + chRes.status + ')'); }
+        const ch = await chRes.json();
+        const cred = await navigator.credentials.create({ publicKey: {
+          challenge: unb64u(ch.challenge),
+          rp: { id: RP_ID, name: 'Consent-bound delegation demo' },
+          user: { id: new TextEncoder().encode(customerName), name: customerName, displayName: customerName },
+          pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+          authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' },
+          attestation: 'none'
+        }});
+        const res = await fetch('/passkey/enroll', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            challenge: ch.challenge,
+            credentialId: b64u(cred.rawId),
+            publicKey: b64u(cred.response.getPublicKey()),
+            clientDataJSON: b64u(cred.response.clientDataJSON)
+          })
+        });
+        msg.className = res.ok ? 'ok' : 'bad';
+        msg.textContent = res.ok ? 'Passkey registered for ' + customerName + '.' : 'Registration failed: ' + await res.text();
+        if (res.ok) { loadStatus(); }
+      } catch (e) {
+        msg.className = 'bad';
+        msg.textContent = 'Registration failed: ' + e.message;
+      }
+    }
+    $('register').onclick = registerPasskey;
+    $('registerMore').onclick = registerPasskey;
+
+    function opsTable(ctx) {
+      const table = document.createElement('table');
+      const header = document.createElement('tr');
+      for (const h of ['Action', 'Resource', 'Details', 'Allowed']) {
+        const th = document.createElement('td');
+        th.textContent = h;
+        th.style.fontWeight = '600';
+        header.append(th);
+      }
+      table.append(header);
+      for (const entry of ctx.ops) {
+        const tr = document.createElement('tr');
+        const uses = entry.max_uses === 0 ? 'as often as needed' : 'up to ' + entry.max_uses + (entry.max_uses === 1 ? ' time' : ' times');
+        const params = Object.keys(entry.op.params).length ? JSON.stringify(entry.op.params) : '';
+        for (const v of [entry.op.action, entry.op.resource, params, uses]) {
+          const td = document.createElement('td');
+          td.style.width = 'auto';
+          td.style.wordBreak = 'normal';
+          if (v === entry.op.resource) { td.style.whiteSpace = 'nowrap'; }
+          td.style.fontWeight = 'normal';
+          td.textContent = v;
+          tr.append(td);
+        }
+        table.append(tr);
+      }
+      return table;
+    }
+
+    function summary(ctx) {
+      const p = document.createElement('p');
+      p.append('Agent ');
+      const a = document.createElement('strong');
+      a.textContent = ctx.actor;
+      p.append(a, ' wants to act for ');
+      const c = document.createElement('strong');
+      c.textContent = ctx.subject;
+      p.append(c, ':');
+      return p;
+    }
+
+    // Before signing, recompute the hash of what is on screen. If the relay showed something
+    // different from what the server will check, the hashes differ and nothing is signed.
+    async function approve(item, status) {
+      try {
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(item.consent_context));
+        if (b64u(digest) !== item.challenge) {
+          status.className = 'bad';
+          status.textContent = 'Refused: the text on screen does not match what would be signed.';
+          return;
+        }
+        const assertion = await navigator.credentials.get({ publicKey: {
+          challenge: unb64u(item.challenge),
+          rpId: RP_ID,
+          allowCredentials: item.credential_ids.map(id => ({ type: 'public-key', id: unb64u(id) })),
+          userVerification: 'required',
+          timeout: 60000
+        }});
+        const res = await fetch('/passkey/approve/' + encodeURIComponent(item.auth_req_id), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            credentialId: b64u(assertion.rawId),
+            authenticatorData: b64u(assertion.response.authenticatorData),
+            clientDataJSON: b64u(assertion.response.clientDataJSON),
+            signature: b64u(assertion.response.signature)
+          })
+        });
+        if (res.ok) {
+          $('done').textContent = 'Approved ' + item.binding_message + '. The agent can now continue.';
+          lastPending = null; lastSessions = null;
+          poll();
+        } else {
+          status.className = 'bad';
+          status.textContent = 'Not accepted: ' + await res.text();
+        }
+      } catch (e) {
+        status.className = 'bad';
+        status.textContent = 'Not approved: ' + e.message;
+      }
+    }
+
+    async function endRequest(id, status, what) {
+      const res = await fetch('/passkey/end/' + encodeURIComponent(id), { method: 'POST' });
+      if (res.ok) {
+        $('done').textContent = what + '.';
+        lastPending = null; lastSessions = null;
+        poll();
+      } else {
+        status.className = 'bad';
+        status.textContent = 'Could not do that: ' + await res.text();
+      }
+    }
+
+    function renderPending(items) {
+      $('empty').hidden = items.length > 0;
+      $('list').replaceChildren(...items.map(item => {
+        const ctx = JSON.parse(item.consent_context);
+        const card = document.createElement('div');
+        card.className = 'card';
+        const code = document.createElement('div');
+        code.className = 'code';
+        code.textContent = item.binding_message;
+        const status = document.createElement('p');
+        const ok = document.createElement('button');
+        ok.textContent = 'Approve with passkey';
+        ok.onclick = () => approve(item, status);
+        const no = document.createElement('button');
+        no.className = 'secondary';
+        no.textContent = 'Decline';
+        no.onclick = () => endRequest(item.auth_req_id, status, 'Declined ' + item.binding_message);
+        card.append(code, summary(ctx), opsTable(ctx), ok, no, status);
+        return card;
+      }));
+    }
+
+    function renderSessions(items) {
+      $('noSessions').hidden = items.length > 0;
+      $('sessions').replaceChildren(...items.map(item => {
+        const ctx = JSON.parse(item.consent_context);
+        const card = document.createElement('div');
+        card.className = 'card';
+        const code = document.createElement('div');
+        code.className = 'code';
+        code.textContent = item.binding_message;
+        const until = document.createElement('p');
+        until.className = 'muted';
+        until.textContent = (item.started ? 'Agent has started. ' : 'Agent has not started yet. ')
+          + 'Ends by ' + new Date(item.ends_at * 1000).toLocaleTimeString() + '.';
+        const status = document.createElement('p');
+        const stop = document.createElement('button');
+        stop.className = 'secondary';
+        stop.textContent = 'End this approval now';
+        stop.onclick = () => endRequest(item.auth_req_id, status, 'Ended ' + item.binding_message);
+        card.append(code, summary(ctx), opsTable(ctx), until, stop, status);
+        return card;
+      }));
+    }
+
+    let busy = false;
+    let lastPending = null;
+    let lastSessions = null;
+    async function poll() {
+      if (busy || !customerName) { return; }
+      busy = true;
+      try {
+        const [p, s] = await Promise.all([fetch('/passkey/pending'), fetch('/passkey/sessions')]);
+        if (p.status === 401 || s.status === 401) {
+          showSignedIn(null);
+          $('loginError').textContent = 'Your sign-in ended. Sign in again.';
+        } else {
+          if (p.ok) {
+            const items = await p.json();
+            // redraw only when the list changed, so a message or an open prompt is not wiped
+            const key = items.map(i => i.auth_req_id).join(',');
+            if (key !== lastPending) { lastPending = key; renderPending(items); }
+          }
+          if (s.ok) {
+            const items = await s.json();
+            const key = items.map(i => i.auth_req_id + ':' + i.started).join(',');
+            if (key !== lastSessions) { lastSessions = key; renderSessions(items); }
+          }
+        }
+      } catch (e) { /* the server may be starting */ }
+      busy = false;
+    }
+
+    loadMe().then(poll);
+    setInterval(poll, 2000);
+  </script>
+</body>
+</html>

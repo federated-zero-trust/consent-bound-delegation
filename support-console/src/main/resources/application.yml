@@ -1,0 +1,36 @@
+spring:
+  application:
+    name: support-console
+server:
+  port: 8081
+  servlet:
+    session:
+      # Cookies are shared between ports on localhost, so each app needs its own cookie name.
+      cookie:
+        name: CONSOLE_SESSION
+keycloak:
+  base-url: http://localhost:8080
+  realm: delegation-demo
+  client-id: support-console
+  # Set the CONSOLE_CLIENT_SECRET environment variable to the client secret from Keycloak.
+  client-secret: ${CONSOLE_CLIENT_SECRET:change-me}
+  delegation:
+    # When true, the CIBA request asks for the delegation scope and, after approval, the console
+    # does the token exchange that adds the signed-in agent as "act". Needs the Keycloak 26.8
+    # preview features, see docs/KEYCLOAK.md. When false you only see the plain CIBA token.
+    enabled: ${DELEGATION_ENABLED:true}
+    # Public client the agent signs in with (it must not require consent).
+    actor-client-id: agent-login
+console:
+  base-url: http://localhost:8081
+resource-server:
+  base-url: http://localhost:8083
+demo:
+  # Keycloak users the agent can pick as the customer.
+  customers: alice,bob
+as:
+  # The reference authorization server (this paper's profile).
+  base-url: http://localhost:8084
+  client-id: support-console
+  # DEMO DEFAULT. Set AS_CLIENT_SECRET to the same value on the authorization server.
+  client-secret: ${AS_CLIENT_SECRET:dev-only-secret}

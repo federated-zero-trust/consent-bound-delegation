@@ -1,0 +1,21 @@
+spring:
+  application:
+    name: approval-app
+server:
+  port: 8082
+  servlet:
+    session:
+      # Cookies are shared between ports on localhost, so each app needs its own cookie name.
+      cookie:
+        name: APPROVAL_SESSION
+keycloak:
+  # Keycloak realm that signs customers in on their own device (public client customer-app).
+  issuer: http://localhost:8080/realms/delegation-demo
+  customer-client-id: customer-app
+  # Keycloak's CIBA callback endpoint for the demo realm.
+  ciba-callback-url: http://localhost:8080/realms/delegation-demo/protocol/openid-connect/ext/ciba/auth/callback
+as:
+  # The reference authorization server that holds the customers' passkeys.
+  base-url: http://localhost:8084
+customer:
+  base-url: http://localhost:8082

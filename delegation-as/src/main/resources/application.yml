@@ -1,0 +1,22 @@
+spring:
+  application:
+    name: delegation-as
+server:
+  port: 8084
+as:
+  issuer: http://localhost:8084
+  # The audience the delegated token is meant for: the resource server.
+  resource-audience: resource-server
+  # WebAuthn relying party. The approval page runs at this origin.
+  rp-id: localhost
+  origin: http://localhost:8082
+  # The client the support console authenticates as. DEMO DEFAULT: set AS_CLIENT_SECRET.
+  client-id: support-console
+  client-secret: ${AS_CLIENT_SECRET:dev-only-secret}
+keycloak:
+  # The identity provider that authenticates the agent (the actor).
+  issuer: http://localhost:8080/realms/delegation-demo
+  jwks-uri: http://localhost:8080/realms/delegation-demo/protocol/openid-connect/certs
+  agent-client-id: agent-login
+  # The public client the customers sign in with on their approval device.
+  customer-client-id: customer-app

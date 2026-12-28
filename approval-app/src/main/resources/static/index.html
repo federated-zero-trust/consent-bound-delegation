@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Approval inbox | Consent-Bound Delegation</title>
+  <link rel="stylesheet" href="/theme.css">
+</head>
+<body>
+  <header class="site"><div class="bar"><span class="brand">Consent-Bound Delegation</span><span class="role">Approval inbox (baseline)</span></div></header>
+  <main>
+  <h1>Requests waiting for approval</h1>
+  <p class="banner">Baseline page for the stock Keycloak flow. It does not authenticate the customer, so anyone who can
+     open it can approve. The passkey page does not have this weakness: <a href="/passkey.html">open the passkey page</a>.</p>
+  <p class="muted" id="status">loading...</p>
+  <div id="list"></div>
+
+  </main>
+  <footer class="site">Research prototype. Not for real accounts.</footer>
+
+  <script>
+    const listEl = document.getElementById('list');
+    const statusEl = document.getElementById('status');
+
+    function el(tag, text, cls) {
+      const e = document.createElement(tag);
+      if (text !== undefined) e.textContent = text;   // textContent only: never inject HTML
+      if (cls) e.className = cls;
+      return e;
+    }
+
+    async function decide(id, approve) {
+      const res = await fetch('/api/pending/' + encodeURIComponent(id) + '/decision', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ approve })
+      });
+      if (!res.ok) {
+        const body = await res.text();
+        alert('Decision failed: ' + res.status + ' ' + body);
+      }
+      refresh();
+    }
+
+    function render(items) {
+      listEl.replaceChildren();
+      if (items.length === 0) {
+        listEl.append(el('p', 'No pending requests.', 'muted'));
+        return;
+      }
+      for (const item of items) {
+        const card = el('div', undefined, 'card');
+        card.append(el('div', 'Code to compare with the agent:'));
+        card.append(el('div', item.bindingMessage || '(none)', 'code'));
+        if (!item.bindingOk) {
+          card.append(el('p', 'Warning: this code does not match the operation below. Do not approve.', 'bad'));
+        }
+        card.append(el('div', 'Exact operation:'));
+        card.append(el('pre', item.consentContext || '(missing)'));
+        const approve = el('button', 'Approve');
+        approve.disabled = !item.bindingOk;
+        approve.onclick = () => decide(item.id, true);
+        const deny = el('button', 'Deny', 'secondary');
+        deny.onclick = () => decide(item.id, false);
+        card.append(approve, deny);
+        listEl.append(card);
+      }
+    }
+
+    async function refresh() {
+      try {
+        const res = await fetch('/api/pending');
+        render(await res.json());
+        statusEl.textContent = 'Updated ' + new Date().toLocaleTimeString();
+      } catch (e) {
+        statusEl.textContent = 'error: ' + e;
+      }
+    }
+
+    refresh();
+    setInterval(refresh, 2000);
+  </script>
+</body>
+</html>
